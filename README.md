@@ -14,7 +14,7 @@ Every existing answer breaks somehow:
 - **`security` CLI** — `find-generic-password -w` prints the value to stdout, which becomes Claude's `tool_result`
 - **OAuth MCP servers** — work great but only for services that support OAuth
 
-This plugin combines a tested pattern: a native macOS popup (osascript hidden-answer dialog) pipes the typed value directly into a Python process that stores it in Keychain. Claude orchestrates but never observes.
+This plugin combines a tested pattern: a native macOS popup (a small masked dialog, built once with `swiftc`; an osascript hidden-answer dialog on a Mac with no Swift compiler) pipes the typed or pasted value directly into a Python process that stores it in Keychain. Claude orchestrates but never observes.
 
 ## Install
 

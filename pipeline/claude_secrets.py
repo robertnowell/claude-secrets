@@ -219,7 +219,11 @@ def cmd_store_from(args):
         )
         return
 
-    value = result.stdout.strip()
+    # The raw stdout, not the sanitized one. The sanitizer replaces anything
+    # shaped like a key with a [REDACTED:...] label, and the value to store
+    # IS a key: on 30 Nov 2026 a new sk-ant- key was stored as the 17
+    # characters "[REDACTED:openai]" and lost.
+    value = result.raw_stdout.strip()
     if not value:
         _emit_err("producer produced no stdout; nothing stored")
         return
