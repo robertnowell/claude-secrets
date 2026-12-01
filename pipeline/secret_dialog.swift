@@ -1,22 +1,25 @@
 // secret-dialog: a native masked paste dialog for claude-secrets.
 //
-// Usage: secret-dialog <title> <message> <timeoutSeconds> [--selftest]
+// Usage: secret-dialog <title> <message> <timeoutSeconds> <resultPipe> [--selftest]
 //
-// Prints the value to stdout, with no newline, and exits 0. The value is
-// what the user typed (Store) or the clipboard text (Store from clipboard).
-// Exit 3: the user cancelled, or stored an empty value.
-// Exit 4: the dialog timed out.
+// It runs as an app bundle started with `open`, because only an app started
+// through the system launcher gets the keyboard. Measured 30 Nov 2026 from a
+// session under tmux: run directly, active=false key=false, and a person
+// could not type in it; started with `open`, active=true key=true.
 //
-// The value goes to stdout only. The caller (pipeline/dialog.py) reads it
-// through a pipe and never prints it.
+// An app started with `open` has no stdout the caller can read, so the
+// result goes to <resultPipe>, a named pipe the caller made in a private
+// directory. First the line "P<pid>", when the window is up. Then one
+// record: a status letter, the byte length, a newline, then the value.
+//   S  stored: the value is what the user typed (Store) or the clipboard
+//      text (Store from clipboard)
+//   C  cancelled, or stored an empty value
+//   T  timed out
+// The value goes to the pipe only: not to a file, a command line or stdout.
 //
-// Why a clipboard button: a process started from a detached terminal
-// multiplexer cannot take keyboard focus by itself (measured 30 Nov 2026:
-// active=false key=false, for an alert and for a non-activating panel).
-// A button needs only a mouse click, so the dialog works without focus.
-//
-// --selftest opens the same dialog, prints whether it took keyboard focus,
-// and closes after one second. It never reads the field or the clipboard.
+// --selftest opens the same dialog, reports whether it took the keyboard
+// and whether Cmd-A reaches the field, and closes after two seconds. It
+// never reads the clipboard.
 
 import AppKit
 
@@ -24,6 +27,18 @@ let args = CommandLine.arguments
 let title = args.count > 1 ? args[1] : "Claude Secrets"
 let message = args.count > 2 ? args[2] : ""
 let timeout = args.count > 3 ? (Double(args[3]) ?? 120) : 120
+let resultPipe = args.count > 4 ? args[4] : ""
+
+func answer(_ status: String, _ value: String = "") -> Never {
+    let body = value.data(using: .utf8) ?? Data()
+    var record = "\(status)\(body.count)\n".data(using: .utf8)!
+    record.append(body)
+    if let pipe = FileHandle(forWritingAtPath: resultPipe) {
+        pipe.write(record)
+        pipe.closeFile()
+    }
+    exit(0)
+}
 let selftest = args.contains("--selftest")
 
 let app = NSApplication.shared
@@ -56,23 +71,41 @@ alert.window.level = .floating
 
 var timedOut = false
 // .common: the timer must fire while the alert runs its modal loop.
-let deadline = Timer(timeInterval: selftest ? 1.0 : timeout, repeats: false) { _ in
+let deadline = Timer(timeInterval: selftest ? 2.0 : timeout, repeats: false) { _ in
     if selftest {
         let w = alert.window
-        let focused = w.firstResponder === field.currentEditor() || w.firstResponder === field
-        print("active=\(app.isActive) key=\(w.isKeyWindow) field_focused=\(focused)")
+        field.stringValue = "selftest"
+        let cmdA = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: w.windowNumber, context: nil, characters: "a",
+            charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)
+        let menuKeys = cmdA.map { mainMenu.performKeyEquivalent(with: $0) } ?? false
+        answer("S", "active=\(app.isActive) key=\(w.isKeyWindow) menu_keys=\(menuKeys)")
     }
     timedOut = true
     app.abortModal()
 }
 RunLoop.main.add(deadline, forMode: .common)
 
+// When the app comes to the front, the dialog takes the keyboard.
+NotificationCenter.default.addObserver(
+    forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+) { _ in
+    alert.window.makeKeyAndOrderFront(nil)
+    alert.window.makeFirstResponder(field)
+}
 app.activate(ignoringOtherApps: true)
 alert.window.makeKeyAndOrderFront(nil)
+// Tell the caller which process this is. macOS does not let an app take the
+// keyboard from the app the person is typing in, but System Events can bring
+// a named process to the front, and the caller asks it to.
+if let pipe = FileHandle(forWritingAtPath: resultPipe) {
+    pipe.write("P\(getpid())\n".data(using: .utf8)!)
+    pipe.closeFile()
+}
 let response = alert.runModal()
 
-if selftest { exit(0) }
-if timedOut { exit(4) }
+if timedOut { answer("T") }
 var value = ""
 if response == .alertFirstButtonReturn {
     value = field.stringValue
@@ -80,6 +113,5 @@ if response == .alertFirstButtonReturn {
     value = NSPasteboard.general.string(forType: .string) ?? ""
 }
 value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-if value.isEmpty { exit(3) }
-FileHandle.standardOutput.write(value.data(using: .utf8)!)
-exit(0)
+if value.isEmpty { answer("C") }
+answer("S", value)
