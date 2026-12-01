@@ -24,10 +24,13 @@ from .sanitize import sanitize
 
 
 class RunResult:
-    def __init__(self, returncode: int, stdout: str, stderr: str):
+    def __init__(self, returncode: int, stdout: str, stderr: str, raw_stdout: str = ""):
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
+        # The producer's stdout before the sanitizer ran. Only store-from
+        # reads it, to write the value to Keychain. Never print it.
+        self.raw_stdout = raw_stdout
 
 
 def run_with_secret(
@@ -95,4 +98,5 @@ def run_with_secret(
         result.returncode,
         sanitize(result.stdout, known_values),
         sanitize(result.stderr, known_values),
+        raw_stdout=result.stdout,
     )

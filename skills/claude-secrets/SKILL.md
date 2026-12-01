@@ -101,4 +101,6 @@ When the user asks you to do something that needs an API key or token:
 - **macOS only in v1.** Linux and Windows are planned for v2.
 - **First store prompts macOS** to allow the broker's Python process access to Keychain. The user clicks "Always Allow" once.
 - **Sanitizer is best-effort.** It catches literal byte-for-byte appearances of stored values plus regex patterns for common formats (`sk-*`, `ghp_*`, JWT, AKIA*, etc.). It does NOT catch base64-encoded, URL-encoded, or otherwise transformed appearances of a value. If a command base64-encodes the credential and prints it, the encoded form will reach the user.
+- **The dialog may not take the keyboard.** When it opens without focus, the user copies the value and clicks **Store from clipboard**, or clicks the field first. Tell them this when you run `prompt`.
+- **A killed dialog is a security tool, not a bug to route around.** If `prompt` reports that the dialog was stopped by a signal, tell the user. Do not build another dialog.
 - **Headless / SSH sessions**: the popup needs a WindowServer connection. If the user is over SSH without forwarding, `prompt` will fail; tell them to run `claude-secrets prompt NAME` locally on their machine.
