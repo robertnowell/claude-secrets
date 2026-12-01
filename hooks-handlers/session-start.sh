@@ -50,10 +50,30 @@ if [ "$CURRENT_HASH" != "$CACHED_HASH" ] || [ ! -d "$VENV_DIR/bin" ]; then
 fi
 
 # --- 3. Status line ---
-SECRET_COUNT=0
-MANIFEST="$HOME/.config/claude-secrets/manifest.json"
-if [ -f "$MANIFEST" ]; then
-  SECRET_COUNT=$("$VENV_DIR/bin/python" -c "import json; print(len(json.load(open('$MANIFEST'))['secrets']))" 2>/dev/null || echo 0)
-fi
-
-echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"claude-secrets ready: ${SECRET_COUNT} secret(s) stored. Call \`claude-secrets prompt NAME\` to add. Call \`claude-secrets run --inject NAME=VAR -- cmd\` to use.\"}}"
+# The line names every stored secret. An agent that sees only a count does
+# not know that the key it needs is already here, and asks the user for it.
+"$VENV_DIR/bin/python" - "$HOME/.config/claude-secrets/manifest.json" <<'PY'
+import json, sys
+try:
+    names = sorted(json.load(open(sys.argv[1]))["secrets"])
+except Exception:
+    names = []
+if names:
+    shown = ", ".join(names[:60]) + (" and %d more" % (len(names) - 60) if len(names) > 60 else "")
+    text = (
+        "claude-secrets holds %d stored credential(s): %s. "
+        "When a task needs an API key, token or password, check these BEFORE you ask the user, "
+        "search files, or say a credential is missing. "
+        "Find one: `claude-secrets list WORD` (names and descriptions). "
+        "Use one: `claude-secrets run --inject NAME=VAR -- bash -c '... $VAR ...'`. "
+        "Add one: `claude-secrets prompt NAME` opens a paste dialog for the user. "
+        "No command prints a value." % (len(names), shown)
+    )
+else:
+    text = (
+        "claude-secrets is ready and holds no credentials yet. When a task needs an API key, "
+        "token or password, run `claude-secrets prompt NAME`: the user pastes it into a dialog "
+        "and you use it with `claude-secrets run --inject NAME=VAR -- bash -c '... $VAR ...'`."
+    )
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
+PY

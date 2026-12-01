@@ -61,9 +61,22 @@ def run_with_secret(
     for secret_name, var_name in injections:
         value = store.get_secret(secret_name)
         if value is None:
+            names = [x["name"] for x in store.list_secrets()]
+            # Words every credential name holds say nothing about which one.
+            generic = {"key", "api", "token", "secret", "b64", "pat", "the"}
+            parts = [
+                p for p in secret_name.lower().replace("-", "_").split("_")
+                if len(p) > 2 and p not in generic
+            ]
+            scored = [(sum(p in n.lower() for p in parts), n) for n in names]
+            near = [n for score, n in sorted(scored, key=lambda t: (-t[0], t[1])) if score][:6]
+            hint = (
+                f" Stored names like it: {', '.join(near)}."
+                if near else " Run `claude-secrets list` to see the stored names."
+            )
             raise KeyError(
-                f"Secret '{secret_name}' not found. "
-                f"Run: claude-secrets prompt {secret_name}"
+                f"Secret '{secret_name}' not found.{hint} "
+                f"To add it: claude-secrets prompt {secret_name}"
             )
         env[var_name] = value
         known_values.append((secret_name, value))
