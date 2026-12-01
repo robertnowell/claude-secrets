@@ -2,7 +2,7 @@
 
 Subcommands:
     prompt <NAME>            Pop dialog, store value, return JSON status.
-    list                     List secret names + metadata (never values).
+    list [WORD]              List secret names + metadata (never values).
     rm <NAME>                Delete a secret.
     rotate <NAME>            Pop dialog, overwrite existing value.
     run --inject N=V ... -- CMD ...
@@ -68,10 +68,38 @@ def cmd_prompt(args):
         _emit_err(f"failed to store: {e}")
 
 
+def _matching(word: str, secrets: list[dict]) -> list[dict]:
+    """Secrets whose name or description holds every part of word, any case.
+
+    Parts are split on spaces, "_" and "-", so "openai admin" and
+    "OPENAI_ADMIN" both find OPENAI_ADMIN_KEY_COFRAME_B64.
+    """
+    parts = [p for p in word.lower().replace("_", " ").replace("-", " ").split() if p]
+    out = []
+    for sec in secrets:
+        hay = (sec["name"] + " " + (sec.get("description") or "")).lower()
+        if all(p in hay for p in parts):
+            out.append(sec)
+    return out
+
+
 def cmd_list(args):
     """List names + metadata. Never values."""
     secrets = store.list_secrets()
+    word = " ".join(getattr(args, "search", None) or [])
+    if word:
+        secrets = _matching(word, secrets)
     _emit({"status": "ok", "secrets": secrets})
+
+
+def cmd_get(args):
+    """There is no read path. Say what to do in its place."""
+    _emit_err(
+        "there is no get: a value is never printed. To USE a stored secret, run "
+        f"`claude-secrets run --inject {args.name or 'NAME'}=VAR -- bash -c '... $VAR ...'`. "
+        "To see what is stored, run `claude-secrets list [word]`.",
+        exit_code=2,
+    )
 
 
 def cmd_rm(args):
@@ -136,8 +164,8 @@ def cmd_run(args):
             injections, args.cmd, timeout_sec=args.timeout
         )
     except KeyError as e:
-        audit.log("run_missing_secret", str(e))
-        _emit_err(str(e), exit_code=2)
+        audit.log("run_missing_secret", str(e.args[0]))
+        _emit_err(str(e.args[0]), exit_code=2)
         return
 
     audit.log(
@@ -206,8 +234,8 @@ def cmd_store_from(args):
     try:
         result = runner.run_with_secret(injections, cmd, timeout_sec=args.timeout)
     except KeyError as e:
-        audit.log("store_from_missing_secret", str(e))
-        _emit_err(str(e), exit_code=2)
+        audit.log("store_from_missing_secret", str(e.args[0]))
+        _emit_err(str(e.args[0]), exit_code=2)
         return
 
     if result.returncode != 0:
@@ -255,8 +283,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_prompt.set_defaults(func=cmd_prompt)
 
     # list
-    p_list = sub.add_parser("list", help="List stored names + metadata.")
+    p_list = sub.add_parser("list", help="List stored names + metadata. Give a word to search.")
+    p_list.add_argument("search", nargs="*", help="Only names or descriptions that hold this word")
     p_list.set_defaults(func=cmd_list)
+
+    # get: does not exist on purpose. The parser knows the word so that the
+    # error says what to do, where argparse would only say "invalid choice".
+    for word in ("get", "read", "show"):
+        p_get = sub.add_parser(word, help=argparse.SUPPRESS)
+        p_get.add_argument("name", nargs="?")
+        p_get.set_defaults(func=cmd_get)
 
     # rm
     p_rm = sub.add_parser("rm", help="Delete a secret.")
@@ -320,6 +356,11 @@ def main():
     if "--" in raw:
         i = raw.index("--")
         raw, producer = raw[:i], raw[i + 1:]
+
+    # Output is always JSON. The skill has always written `--json` after each
+    # command, and argparse refused it ("unrecognized arguments: --json"), so
+    # an agent that followed the skill got an error. Accept it and ignore it.
+    raw = [a for a in raw if a != "--json"]
 
     parser = build_parser()
     args = parser.parse_args(raw)

@@ -1,12 +1,20 @@
 ---
 name: claude-secrets
-description: "When the user needs a credential to make an API call, store it once via a system popup, then reference it by name in any command. The value lives only in the macOS Keychain and the broker subprocess; it never enters this conversation."
+description: "Use FIRST whenever a task needs an API key, token, password or other credential: before you ask the user for one, search files for one, or say that one is missing. Run `claude-secrets list` to see the stored credentials by name and description, then `claude-secrets run --inject NAME=VAR -- bash -c '...'` to use one. To add one, `claude-secrets prompt NAME` opens a paste dialog for the user. You never see a value, and there is no get command: a credential is used, not read. Also use when the user says claude secrets, keychain, stored key, or use the stored token."
 allowed-tools: Bash
 ---
 
 # Claude Secrets
 
-This skill provides a safe way to use credentials without ever reading them. The user types a value into a native system popup, the broker stores it in macOS Keychain, and you reference it by name when running commands. The actual value never crosses into your context.
+The user's credentials live in the macOS Keychain. You use them by name and never see a value.
+
+## When a task needs a credential, do this in order
+
+1. **Look.** `claude-secrets list` prints every stored name with its description. `claude-secrets list openai` narrows it. The credential you need is often already there under a longer name, such as `OPENAI_ADMIN_KEY_COFRAME_B64`. A name that ends in `_B64` holds a base64 value: decode it inside the command.
+2. **Use.** `claude-secrets run --inject NAME=VAR -- bash -c '... $VAR ...'`. This is how you "get" a credential: it is put in the command's environment. There is no command that prints one.
+3. **Only if it is not stored, add it.** `claude-secrets prompt NAME --description "what it is, who gave it, when"` opens a paste dialog for the user.
+
+Do not ask the user to paste a key into the chat, do not search dotfiles for one, and do not report "no credential" before step 1.
 
 ## The two commands you use
 
@@ -68,24 +76,17 @@ claude-secrets store-from SERVICE_KEY --inject DB_URL=DB_URL -- bash -c 'my-decr
 
 | Command | Purpose |
 |---|---|
-| `claude-secrets list --json` | List stored names + metadata (never values) |
+| `claude-secrets list [WORD] --json` | List stored names + descriptions (never values); WORD searches both |
 | `claude-secrets rotate NAME --json` | Replace the value (pops dialog again) |
 | `claude-secrets store-from NAME -- CMD` | Store a value from a command's stdout (never shown) |
 | `claude-secrets rm NAME --json` | Delete a stored credential |
 | `claude-secrets status --json` | Check if the broker is working |
 
-## When to suggest storing a credential
-
-When the user asks you to do something that needs an API key or token:
-1. Run `claude-secrets list --json` first to check if it's already stored.
-2. If not, suggest: "I can store your `<service>` key safely so I never see it — should I trigger the popup?"
-3. On their yes, run `claude-secrets prompt NAME --json`.
-
 ## Anti-rules (load-bearing)
 
 **Never run any of these.** They defeat the entire point.
 
-- ❌ Never call `claude-secrets get NAME` — that subcommand does not exist; the broker has no read-to-stdout path on purpose.
+- ❌ Never call `claude-secrets get NAME` — there is no read-to-stdout path on purpose. To use a credential, `run --inject` it.
 - ❌ Never `cat ~/.config/claude-secrets/manifest.json` to "look at" the secret — the manifest stores names only, but reading it suggests you don't trust the design.
 - ❌ Never run `echo $STRIPE_KEY` to "verify" a value works. The whole architecture exists so you cannot do this.
 - ❌ Never copy a stored value out of a `run` invocation's output into chat. The sanitizer will redact it, but the intent is wrong.
